@@ -34,7 +34,9 @@ COLUMN_MAP = {
     "ODCY 반출일":            "odcy_out_date",
     "OM-D":                   "om_d",
     # ── 직반입대기료 검증 ───
-    # waiting (odcy) 컬럼에 "X" 가 있으면 ODCY 직반입대기료가 (120,000 × Quantity) 인지 검증
+    # Waiting (ODCY) 컬럼에 "X" 가 있으면 ODCY 직반입대기료가 (120,000 × Quantity) 인지 검증
+    # 엑셀 표기가 대소문자 혼용될 수 있어 두 표기 모두 등록
+    "Waiting (ODCY)":        "waiting_odcy_flag",
     "waiting (odcy)":         "waiting_odcy_flag",
     "ODCY 직반입대기료":      "waiting_actual",
 }
