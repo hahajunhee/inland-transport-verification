@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}파일합치기 - 내륙운송정산검증{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1 class="page-title">파일합치기</h1>
+  <p class="page-sub">1단계 체크리스트·2단계 정산검증에 올릴 정산 엑셀(동일 양식)이 여러 개로 나뉘어 있을 때,
+    헤더 기준으로 하나의 엑셀 파일로 합쳐줍니다.</p>
+</div>
+
+<div class="card">
+  <h2 class="card-title">파일 업로드</h2>
+  <div class="up-block">
+    <label class="up-label">합칠 정산 파일 (1·2단계 양식, 여러 개 선택 가능)</label>
+    <div class="up-row">
+      <input type="file" id="merge-input" accept=".xlsx,.xls" multiple style="display:none" />
+      <button class="btn btn-outline" onclick="document.getElementById('merge-input').click()">＋ 파일 추가</button>
+      <button class="btn btn-sm btn-outline" onclick="clearMergeFiles()">전체 비우기</button>
+    </div>
+    <ul id="merge-list" class="file-list"></ul>
+  </div>
+
+  <div class="up-row" style="margin-top:14px">
+    <button class="btn btn-primary" id="run-btn" onclick="runMerge()">파일합치기 실행</button>
+  </div>
+
+  <div id="upload-progress" style="display:none;margin-top:12px">
+    <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+    <div class="progress-text">처리 중...</div>
+  </div>
+  <div id="upload-error" class="alert alert-error" style="display:none"></div>
+</div>
+
+<div id="summary-section" style="display:none">
+  <div class="card">
+    <h2 class="card-title">병합 결과</h2>
+    <div class="summary-grid">
+      <div class="summary-block">
+        <div class="summary-label">합친 파일 수</div>
+        <div class="summary-value" id="s-file-count">-</div>
+      </div>
+      <div class="summary-block summary-ok">
+        <div class="summary-label">총 데이터 행 수</div>
+        <div class="summary-value" style="color:#1e7e34" id="s-total-rows">-</div>
+      </div>
+      <div class="summary-block">
+        <div class="summary-label">컬럼 수</div>
+        <div class="summary-value" id="s-col-count">-</div>
+      </div>
+    </div>
+
+    <table class="data-table" style="margin-top:16px">
+      <thead><tr><th>파일명</th><th>행 수</th></tr></thead>
+      <tbody id="per-file-tbody"></tbody>
+    </table>
+
+    <div class="up-row" style="margin-top:16px">
+      <button class="btn btn-primary" onclick="downloadMerged()">합친 엑셀 다운로드</button>
+    </div>
+  </div>
+</div>
+
+<style>
+.page-sub { color:#6b7280; font-size:13px; margin-top:4px; }
+.up-block { margin-bottom:16px; }
+.up-label { display:block; font-size:13px; font-weight:700; color:#374151; margin-bottom:6px; }
+.up-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.file-list { list-style:none; padding:0; margin:8px 0 0; }
+.file-list li { display:flex; align-items:center; gap:8px; font-size:13px; padding:3px 0; color:#374151; }
+.file-list li .fi-idx { color:#9ca3af; }
+.file-list li button { border:none; background:#fee2e2; color:#b91c1c; border-radius:6px; cursor:pointer; font-size:11px; padding:1px 7px; }
+.detail-empty { color:#ccc; }
+.alert-error { background:#fce8e6; color:#c62828; padding:12px 16px; border-radius:8px; font-size:13px; margin-top:12px; }
+</style>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const API_BASE = '/api/merge';
+let mergeFiles = [];
+let lastMergeId = null;
+
+document.getElementById('merge-input').addEventListener('change', e => {
+  for (const f of e.target.files) mergeFiles.push(f);
+  e.target.value = '';
+  renderMergeList();
+});
+function renderMergeList() {
+  const ul = document.getElementById('merge-list');
+  if (!mergeFiles.length) { ul.innerHTML = '<li class="detail-empty">선택된 파일 없음</li>'; return; }
+  ul.innerHTML = mergeFiles.map((f, i) =>
+    `<li><span class="fi-idx">${i + 1}.</span> ${f.name}
+      <button onclick="removeMergeFile(${i})">삭제</button></li>`).join('');
+}
+function removeMergeFile(i) { mergeFiles.splice(i, 1); renderMergeList(); }
+function clearMergeFiles() { mergeFiles = []; renderMergeList(); }
+renderMergeList();
+
+function showErr(msg) {
+  const el = document.getElementById('upload-error');
+  el.textContent = msg;
+  el.style.display = 'block';
+}
+
+async function runMerge() {
+  const errorDiv = document.getElementById('upload-error');
+  errorDiv.style.display = 'none';
+  if (!mergeFiles.length) { showErr('합칠 파일을 1개 이상 추가하세요.'); return; }
+
+  const btn = document.getElementById('run-btn');
+  const progress = document.getElementById('upload-progress');
+  btn.disabled = true;
+  progress.style.display = 'block';
+
+  try {
+    const fd = new FormData();
+    mergeFiles.forEach(f => fd.append('files', f));
+
+    const resp = await fetch(`${API_BASE}/upload`, { method: 'POST', body: fd });
+    if (!resp.ok) {
+      const err = await resp.json();
+      throw new Error(err.detail || '병합 실패');
+    }
+    const data = await resp.json();
+    lastMergeId = data.merge_id;
+    showResult(data);
+  } catch (e) {
+    showErr(e.message);
+  } finally {
+    btn.disabled = false;
+    progress.style.display = 'none';
+  }
+}
+
+function showResult(data) {
+  document.getElementById('summary-section').style.display = '';
+  document.getElementById('s-file-count').textContent = (data.per_file || []).length;
+  document.getElementById('s-total-rows').textContent = data.total_rows;
+  document.getElementById('s-col-count').textContent = (data.columns || []).length;
+
+  const tbody = document.getElementById('per-file-tbody');
+  tbody.innerHTML = (data.per_file || []).map(pf =>
+    `<tr><td>${pf.filename}</td><td>${pf.rows}</td></tr>`).join('');
+}
+
+async function downloadMerged() {
+  if (!lastMergeId) return alert('먼저 파일합치기를 실행하세요.');
+  try {
+    const resp = await fetch(`${API_BASE}/download/${lastMergeId}`);
+    if (!resp.ok) {
+      const t = await resp.text();
+      let detail = '다운로드 실패';
+      try { detail = JSON.parse(t).detail || detail; } catch {}
+      throw new Error(detail);
+    }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const disp = resp.headers.get('Content-Disposition') || '';
+    let fname = '파일합치기_결과.xlsx';
+    const m = disp.match(/filename\*=UTF-8''(.+)/);
+    if (m) fname = decodeURIComponent(m[1]);
+    a.href = url; a.download = fname;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  } catch (e) { alert(e.message); }
+}
+</script>
+{% endblock %}

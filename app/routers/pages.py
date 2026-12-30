@@ -58,6 +58,11 @@ def reconcile_page(request: Request):
     return templates.TemplateResponse("reconcile.html", {"request": request})
 
 
+@router.get("/merge")
+def merge_page(request: Request):
+    return templates.TemplateResponse("merge.html", {"request": request})
+
+
 @router.get("/rate-register")
 def rate_register_page(request: Request):
     return templates.TemplateResponse("rate_register.html", {"request": request})
