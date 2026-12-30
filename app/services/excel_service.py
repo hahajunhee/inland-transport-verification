@@ -411,6 +411,7 @@ _CHARGE_TYPE_MAP = {
     "storage":  "STWV",
     "handling": "LULV",
     "shuttle":  "SHTV",
+    "waiting":  "WTCV",
 }
 
 _FWO_HEADERS = [
@@ -463,6 +464,7 @@ def generate_fwo_charge_excel(results: list) -> bytes:
         ("storage",  "storage_status", "storage_diff"),
         ("handling", "handling_status", "handling_diff"),
         ("shuttle",  "shuttle_status", "shuttle_diff"),
+        ("waiting",  "waiting_status", "waiting_diff"),
     ]
 
     for r in results:
