@@ -484,7 +484,7 @@ def generate_fwo_charge_excel(results: list) -> bytes:
 
             charge_type = _CHARGE_TYPE_MAP[prefix]
             rate_amount = diff_val
-            tax_amount = round(rate_amount * 0.1)
+            tax_amount = int(rate_amount * 0.1)  # 절사(소수점 버림), 반올림 아님
             is_negative = rate_amount < 0
             # 양수이면서 1원 이상 10원 미만(1~9원)인 미세 금액도 강조
             is_small_positive = (1 <= rate_amount < 10)
