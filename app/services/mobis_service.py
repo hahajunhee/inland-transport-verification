@@ -266,6 +266,16 @@ def _find_data_start(df: pd.DataFrame, col_map: dict, scan_from: int = 0, fallba
     return fallback
 
 
+def _find_fwo_column(df: pd.DataFrame, data_start: int):
+    """헤더 영역에서 'FWO Doc.' / 'FWO No.' 계열 열제목을 찾는다 (열 위치 무관)."""
+    for ri in range(min(data_start, len(df))):
+        for ci in range(len(df.columns)):
+            title = _norm(df.iloc[ri, ci]).upper()
+            if "FWODOC" in title or "FWONO" in title:
+                return ci
+    return None
+
+
 def parse_mobis_excel(file_bytes: bytes) -> dict:
     """모비스 검증 엑셀 파싱."""
     from app.services.excel_service import read_excel_bytes
@@ -286,6 +296,8 @@ def parse_mobis_excel(file_bytes: bytes) -> dict:
     # 헤더 시작행부터 스캔 → 헤더행(구분="구분" 등)은 자동 스킵, 첫 데이터행을 찾음.
     # 카테고리/컨테이너 패턴을 못 찾으면 헤더 2행 다음(header_start+2)을 기본값으로.
     data_start = _find_data_start(df, col_map, scan_from=header_start, fallback=header_start + 2)
+
+    fwo_col = _find_fwo_column(df, data_start)
 
     # 구간 컬럼 키 목록
     route_keys = ["출발지", "작업지", "경유지", "도착지", "ODCY도착지"]
@@ -329,6 +341,7 @@ def parse_mobis_excel(file_bytes: bytes) -> dict:
             "costs": costs,
             "cost_sum": sum(costs.values()),
             "jukyo": jukyo,
+            "fwo_doc": _safe_str(df.iloc[ri, fwo_col]) if fwo_col is not None else "",
             "route": route,
             "dates": dates,
             "row_number": ri + 1,
@@ -512,7 +525,16 @@ def run_mobis_verification(filename: str, parsed: dict, ref_lookup: dict = None)
                 mobis_val = mobis_detail.get(mobis_key, 0.0)
                 expected_diffs[exp_key] = abs(_safe_float(exp_val) - mobis_val) >= 1
 
+        # FWO No.: MOBIS 파일 열(MOBIS 산출 행 우선) → 2단계 검증결과
+        fwo_doc = next((r["fwo_doc"] for r in mobis_rows + group_rows if r.get("fwo_doc")), "")
+        if not fwo_doc and ref_full:
+            fwo_doc = _safe_str(ref_full.get("fwo_doc"))
+
         result = {
+            "fwo_doc": fwo_doc,
+            "has_grove": cat_sums.get(CAT_GROVE) is not None,
+            "has_mobis": cat_sums.get(CAT_MOBIS) is not None,
+            "has_grove_odcy": has_grove_odcy,
             "container_no": container_no,
             "c_inv_no": c_inv_no,
             "is_error": is_error,
@@ -555,6 +577,40 @@ def run_mobis_verification(filename: str, parsed: dict, ref_lookup: dict = None)
         out["secondary_headers"] = SECONDARY_HEADERS
         out["secondary_sections"] = SECONDARY_SECTIONS
     return out
+
+
+_COST_TO_CHARGE = {
+    "내륙운임": "trkv",
+    "보관료": "storage",
+    "상하차료": "handling",
+    "셔틀료": "shuttle",
+    "대기료": "waiting",
+}
+
+
+def build_mobis_charge_lines(results: list) -> list[dict]:
+    """오류 건의 차액(MOBIS 산출 − GROVE 전송)을 항목별 차지 라인으로 변환.
+    GROVE ODCY 전송이 있거나 MOBIS 산출이 없는 건은 제외 (GROVE 전송이 없으면 MOBIS 전액).
+    """
+    lines = []
+    for r in results:
+        if not r.get("is_error") or r.get("has_grove_odcy") or not r.get("has_mobis"):
+            continue
+        fwo_doc = r.get("fwo_doc") or ""
+        grove = r.get("grove_detail") or {}
+        mobis = r.get("mobis_detail") or {}
+        for cost, prefix in _COST_TO_CHARGE.items():
+            diff = _safe_float(mobis.get(cost)) - _safe_float(grove.get(cost))
+            if abs(diff) < 1:
+                continue
+            lines.append({
+                "fwo_no": fwo_doc or r.get("c_inv_no", ""),  # FWO 없으면 C/INV 번호 + 노란색
+                "container_no": r.get("container_no", ""),
+                "prefix": prefix,
+                "amount": int(diff) if diff.is_integer() else diff,
+                "mark_fwo": not fwo_doc,
+            })
+    return lines
 
 
 def generate_mobis_report(verification: dict) -> bytes:

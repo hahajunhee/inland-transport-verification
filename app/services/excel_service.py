@@ -426,8 +426,10 @@ _FWO_HEADERS = [
 FILL_NEGATIVE = PatternFill("solid", fgColor="FFFF00")  # 노란 음영 (음수 행)
 
 
-def generate_fwo_charge_excel(results: list) -> bytes:
-    """DIFF 행을 FWO Charge 템플릿으로 변환한 엑셀 생성."""
+def build_fwo_charge_workbook(lines: list[dict]) -> bytes:
+    """차지 라인 목록 → FWO Charge 템플릿 엑셀 (2단계·3단계 공용).
+    line: {"fwo_no", "container_no", "prefix", "amount", "mark_fwo"(선택: FWO No. 셀만 노란색)}
+    """
     wb = Workbook()
     ws = wb.active
     ws.title = "FWO Charge"
@@ -458,69 +460,69 @@ def generate_fwo_charge_excel(results: list) -> bytes:
     data_align = Alignment(vertical="center")
     money_fmt = '#,##0'
 
-    # ── DIFF 행 → 운임항목별 행 생성 (10행부터) ──
-    charge_keys = [
-        ("trkv",     "trkv_status",    "trkv_diff"),
-        ("storage",  "storage_status", "storage_diff"),
-        ("handling", "handling_status", "handling_diff"),
-        ("shuttle",  "shuttle_status", "shuttle_diff"),
-        ("waiting",  "waiting_status", "waiting_diff"),
-    ]
+    # ── 라인별 행 생성 (10행부터) ──
+    for line in lines:
+        rate_amount = line["amount"]
+        tax_amount = int(rate_amount * 0.1)  # 절사(소수점 버림), 반올림 아님
+        is_negative = rate_amount < 0
+        # 양수이면서 1원 이상 10원 미만(1~9원)인 미세 금액도 강조
+        is_small_positive = (1 <= rate_amount < 10)
+        highlight = is_negative or is_small_positive
+        reason_detail = "음수 금액 - 매출인보이스 엑셀 업로드 시 해당 행 삭제 필요" if is_negative else ""
 
-    for r in results:
-        if r.get("overall_status") != "DIFF":
-            continue
-
-        fwo_no = r.get("fwo_doc") or ""
-        container_no = r.get("container_no") or ""
-
-        for prefix, status_key, diff_key in charge_keys:
-            if r.get(status_key) != "DIFF":
-                continue
-
-            diff_val = r.get(diff_key) or 0
-            if abs(diff_val) < 1:
-                continue
-
-            charge_type = _CHARGE_TYPE_MAP[prefix]
-            rate_amount = diff_val
-            tax_amount = int(rate_amount * 0.1)  # 절사(소수점 버림), 반올림 아님
-            is_negative = rate_amount < 0
-            # 양수이면서 1원 이상 10원 미만(1~9원)인 미세 금액도 강조
-            is_small_positive = (1 <= rate_amount < 10)
-            highlight = is_negative or is_small_positive
-            reason_detail = "음수 금액 - 매출인보이스 엑셀 업로드 시 해당 행 삭제 필요" if is_negative else ""
-
-            row_data = [
-                fwo_no,                 # A: FWO No.
-                "",                     # B: B/L No. (빈값)
-                1,                      # C: Traffic Direction (고정 1)
-                container_no,           # D: Container No.
-                "P",                    # E: Stage Type (고정 P)
-                charge_type,            # F: Charge Type
-                "KRW",                  # G: Currency (고정)
-                rate_amount,            # H: Rate Amount (차이금액)
-                "",                     # I: Quantity
-                "",                     # J: Rounding Profile
-                rate_amount,            # K: Calc. Amount (= H와 동일)
-                "T1",                   # L: Tax Code (고정 T1)
-                tax_amount,             # M: Tax Amount (H × 0.1)
-                "",                     # N: 청구통화 KRW for Billing
-                "CH01",                 # O: Reason Code (고정)
-                reason_detail,          # P: Reason Detail
-            ]
-            ws.append(row_data)
-            excel_row = ws.max_row
-            for col_idx in range(1, len(row_data) + 1):
-                cell = ws.cell(row=excel_row, column=col_idx)
-                cell.alignment = data_align
-                cell.font = Font(size=10)
-                if col_idx in (8, 11, 13):  # H, K, M: 금액 포맷
-                    cell.number_format = money_fmt
-                # 노란 음영: 음수 금액 또는 양수 1~9원(미세 금액)
-                if highlight:
-                    cell.fill = FILL_NEGATIVE
+        row_data = [
+            line["fwo_no"],                     # A: FWO No.
+            "",                                 # B: B/L No. (빈값)
+            1,                                  # C: Traffic Direction (고정 1)
+            line["container_no"],               # D: Container No.
+            "P",                                # E: Stage Type (고정 P)
+            _CHARGE_TYPE_MAP[line["prefix"]],   # F: Charge Type
+            "KRW",                              # G: Currency (고정)
+            rate_amount,                        # H: Rate Amount (차이금액)
+            "",                                 # I: Quantity
+            "",                                 # J: Rounding Profile
+            rate_amount,                        # K: Calc. Amount (= H와 동일)
+            "T1",                               # L: Tax Code (고정 T1)
+            tax_amount,                         # M: Tax Amount (H × 0.1)
+            "",                                 # N: 청구통화 KRW for Billing
+            "CH01",                             # O: Reason Code (고정)
+            reason_detail,                      # P: Reason Detail
+        ]
+        ws.append(row_data)
+        excel_row = ws.max_row
+        for col_idx in range(1, len(row_data) + 1):
+            cell = ws.cell(row=excel_row, column=col_idx)
+            cell.alignment = data_align
+            cell.font = Font(size=10)
+            if col_idx in (8, 11, 13):  # H, K, M: 금액 포맷
+                cell.number_format = money_fmt
+            # 노란 음영: 음수 금액 또는 양수 1~9원(미세 금액)
+            if highlight:
+                cell.fill = FILL_NEGATIVE
+        if line.get("mark_fwo"):
+            ws.cell(row=excel_row, column=1).fill = FILL_NEGATIVE
 
     buf = BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def generate_fwo_charge_excel(results: list) -> bytes:
+    """2단계: DIFF 행을 운임항목별 차지 라인으로 변환."""
+    lines = []
+    for r in results:
+        if r.get("overall_status") != "DIFF":
+            continue
+        for prefix in _CHARGE_TYPE_MAP:
+            if r.get(f"{prefix}_status") != "DIFF":
+                continue
+            diff_val = r.get(f"{prefix}_diff") or 0
+            if abs(diff_val) < 1:
+                continue
+            lines.append({
+                "fwo_no": r.get("fwo_doc") or "",
+                "container_no": r.get("container_no") or "",
+                "prefix": prefix,
+                "amount": diff_val,
+            })
+    return build_fwo_charge_workbook(lines)

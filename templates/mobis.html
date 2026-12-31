@@ -65,6 +65,7 @@
         <button class="btn btn-sm btn-outline filter-btn active" data-filter="ALL" onclick="setFilter('ALL', this)">전체</button>
         <button class="btn btn-sm btn-diff filter-btn" data-filter="ERROR" onclick="setFilter('ERROR', this)">오류만</button>
         <button class="btn btn-sm btn-primary" onclick="downloadReport()">엑셀 다운로드</button>
+        <button class="btn btn-sm btn-primary" onclick="downloadCharge()">매출인보이스(차지) 생성</button>
       </div>
     </div>
 
@@ -518,10 +519,13 @@ function setFilter(filter, btn) {
 }
 
 // ── 다운로드 ──────────────────────────────────────────────
-async function downloadReport() {
+function downloadReport() { return downloadExcel('download'); }
+function downloadCharge() { return downloadExcel('charge'); }
+
+async function downloadExcel(endpoint) {
   if (!lastVerification) return alert('검증을 먼저 실행하세요.');
   try {
-    const resp = await fetch(`${API_BASE}/download`, {
+    const resp = await fetch(`${API_BASE}/${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(lastVerification),

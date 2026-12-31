@@ -13,7 +13,9 @@ from app.services.mobis_service import (
     run_mobis_verification,
     build_ref_lookup,
     generate_mobis_report,
+    build_mobis_charge_lines,
 )
+from app.services.excel_service import build_fwo_charge_workbook
 
 router = APIRouter()
 
@@ -69,6 +71,27 @@ async def download_mobis_report_endpoint(request: Request):
 
     return StreamingResponse(
         BytesIO(report),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+    )
+
+
+@router.post("/charge")
+async def download_mobis_charge(request: Request):
+    """검증 결과 JSON → 매출인보이스(차지) 엑셀."""
+    try:
+        verification = await request.json()
+    except Exception:
+        raise HTTPException(400, "잘못된 요청입니다.")
+
+    lines = build_mobis_charge_lines(verification.get("results") or [])
+    if not lines:
+        raise HTTPException(400, "차지로 생성할 차액이 없습니다.")
+
+    raw_name = verification.get("filename", "결과").rsplit(".", 1)[0]
+    filename = f"매출인보이스(차지)_모비스_{raw_name}.xlsx"
+    return StreamingResponse(
+        BytesIO(build_fwo_charge_workbook(lines)),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
     )
